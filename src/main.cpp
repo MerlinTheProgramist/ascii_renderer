@@ -1,39 +1,49 @@
 #include <cassert>
-#include <array>
 #include <cstring>
 #include <raylib.h>
 #include <raymath.h>
 #include <raylib-cpp.hpp>
+#include <unistd.h>
 
+#include "coloring.h"
 #include "qualify.h"
-
-const char CHARS[] = {' ', '.', ':', '-', '=', '+', '*', '#', '%', '@'};
-
-char character_from_lightness(float lightness){
-  const int index = std::floor(lightness * (sizeof(CHARS)-1));
-  return CHARS[index];
-}
 
 enum AsciiationMode{
   SIMPLE_GRAYSCALE,
   CHARACTER_SHAPE,
+  CHARACTER_NEIGHBOR_SHAPE,
 };
 
-constexpr AsciiationMode MODE = CHARACTER_SHAPE;
-constexpr bool ANSI_COLOR = false;
-
 constexpr float CELL_RATIO = 24.0f/14;
-constexpr int CELL_W_RESOLUTION = 100;
-constexpr int W=1920, H=1080;
 
-constexpr int CELL_W=W/CELL_W_RESOLUTION;
-constexpr int CELL_H=CELL_W*CELL_RATIO;
-constexpr int CELLS_H=H/CELL_H, CELLS_W=W/CELL_W;
+int main(const int argc, const char* argv[]){
 
-int main(){
-  InitWindow(W, H, "image2ascii");
-  SetTargetFPS(60);
+  struct {
+    size_t resolution = 100;
+    bool color = false;
+    AsciiationMode mode = CHARACTER_NEIGHBOR_SHAPE;
+  } config;
+
+  if(argc > 1)
+    config.mode = (AsciiationMode)atoi(argv[1]);
+  if(argc > 2)
+    config.color = true;
+  
+  constexpr int W=1920/2, H=1080;
+
+  const int CELL_W=W/config.resolution;
+  const int CELL_H=CELL_W*CELL_RATIO;
+  const int CELLS_H=H/CELL_H-2, CELLS_W=W/CELL_W-2;
+
+  const size_t CHAR_SIZE = (config.color) ? sizeof("\e[38;2;255;255;255m_")-1 : 1;
+  const size_t LINE_SIZE = CHAR_SIZE*CELLS_W+1;
+  
   SetTraceLogLevel(LOG_WARNING);
+  // SetTargetFPS(10);
+  SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT | FLAG_WINDOW_TOPMOST);
+  InitWindow(W, H, "image2ascii");
+  // SetWindowState(FLAG_WINDOW_HIDDEN);
+  // SetWindowOpacity()
 
   Camera3D cam{};
   cam.position = {5,1,5};
@@ -41,11 +51,28 @@ int main(){
   cam.fovy = 45;
   cam.projection = CAMERA_PERSPECTIVE;
 
+  // Material mat = LoadMaterialDefault();
+
+  // Mesh cubeMesh = GenMeshCube(1.f, 1.f, 1.f);
+  // Mesh coneMesh = GenMeshCone(1.f, 1.f, 20);
+  // Mesh sphereMesh = GenMeshSphere(.5f, 20, 20);
+  // Mesh cylinderMesh = GenMeshCylinder(.5f, 1.f, 20);
+
   RenderTexture2D rtex = LoadRenderTexture(W, H);
   Font font = LoadFont("FreeMono.otf");
 
   // initialize character map
-  CharacterMap characterMap{};
+  CharacterMap characterMap(font);
+
+  #ifdef DEBUG
+  bool perf = false;
+  int perf_ctl_fd, perf_ctl_ack_fd;
+    if(getenv("PERF_CTL_FD")!=NULL && getenv("PERF_CTL_ACK_FD")!=NULL){
+      perf = true;
+      perf_ctl_fd = atoi(getenv("PERF_CTL_FD"));
+      perf_ctl_ack_fd = atoi(getenv("PERF_CTL_ACK_FD"));
+    }
+  #endif
 
   while(!WindowShouldClose()){
 
@@ -78,39 +105,65 @@ int main(){
     // raylib::Image im_smol(im);
     // im_smol.Resize(CELLS_W, CELLS_H);
 
-    
-    constexpr size_t CHAR_SIZE = (ANSI_COLOR) ? sizeof("\e[38;2;255;255;255m_")-1 : 1;
-    constexpr size_t LINE_SIZE = CHAR_SIZE*CELLS_W+1;
 
-    std::array<char, CELLS_H*LINE_SIZE+1> cframe;
+    // if(GetKeyPressed()!=KEY_SPACE)
+    //   continue;
+    
+    BeginDrawing();
+      ClearBackground(BLACK);
+      DrawTextureRec(rtex.texture, {0,0, W, -H}, {0, 0}, WHITE);
+
+    #ifdef DEBUG
+      // enable performance counter
+      static char ack[5];
+      if(perf){
+        write(perf_ctl_fd, "enable\n", 8);
+        read(perf_ctl_ack_fd, ack, 5);
+        assert(strcmp(ack, "ack\n") == 0);
+      }
+    #endif
+
+    QualifyOptions qualify_options{
+      .externalSampling = config.mode == CHARACTER_NEIGHBOR_SHAPE,
+      .increaseContrast=true
+    };
+
+    std::vector<char> cframe(CELLS_H*LINE_SIZE+1, '\0');
 
     for(int cy=0;cy<CELLS_H;++cy){
-      const int y = CELL_H*cy;
+      const int y = CELL_H*(cy+1);
       for(int cx=0;cx<CELLS_W;++cx){
-        const int x = CELL_W*cx;
+        const int x = CELL_W*(cx+1);
 
+        #ifdef DEBUG
+          qualify_options.debugDraw = cx%10==0 && cy%10==0;
+        #endif
+        
         char chr;
-        switch(MODE){
+        switch(config.mode){
           case SIMPLE_GRAYSCALE:{
-            Vector4 avg_color{};
+            raylib::Vector4 avg_color{};
             for(int i=0;i<CELL_W;++i)
               for(int j=0;j<CELL_H;++j)
-                avg_color += im.GetColor(x+i,H-1-(y+j)).Normalize();
+                avg_color += im.GetColor(x+i,y+j).Normalize()*255;
             avg_color /= (CELL_W*CELL_H);
 
-            float lum = rgba_to_luminance(avg_color.x, avg_color.y, avg_color.z, avg_color.w);
+            float lum = rgba_to_luminance(avg_color);
             chr = character_from_lightness(lum);
           }break;
-          case CHARACTER_SHAPE:{
-            cell_hash_t hash = im_qualify<3>(SubImage(im, {static_cast<float>(x), static_cast<float>(y)}, {CELL_W, CELL_H}));
+          case CHARACTER_SHAPE:
+          case CHARACTER_NEIGHBOR_SHAPE:{
+          default:
+            cell_hash_t hash = im_qualify<3>(
+                                 qualify_options, 
+                                 SubImage(im, {static_cast<float>(x), static_cast<float>(y)}, {static_cast<float>(CELL_W), static_cast<float>(CELL_H)}));
             chr = characterMap.best_match(hash);
           }break;
         }
 
         // output character
-        if(ANSI_COLOR){
-
-          Color cell_color = im.GetColor(cx, cy);
+        if(config.color){
+          Color cell_color = im.GetColor(x+CELL_W/2, y+CELL_H/2);
           std::sprintf(&cframe[cy*LINE_SIZE + cx*CHAR_SIZE], "\e[38;2;%03i;%03i;%03im%c", cell_color.r, cell_color.g, cell_color.b, chr);
         }else{
           cframe[cy*(CELLS_W+1)+cx] = chr;
@@ -118,17 +171,22 @@ int main(){
       }
       cframe[cy*LINE_SIZE + LINE_SIZE-1] = '\n';
     }
+
+    #ifdef DEBUG
+      if(perf){
+        write(perf_ctl_fd, "disable\n", 8);
+        read(perf_ctl_ack_fd, ack, 5);
+        assert(strcmp(ack, "ack\n") == 0);
+      }
+    #endif
     // clear screen and print cframe buffer
     printf("\e[2J\r");
     fwrite(cframe.data(), 1, cframe.size(), stdout);
     
-    BeginDrawing();
-      ClearBackground(BLACK);
-      DrawTextureRec(rtex.texture, {0,0, W, -H}, {0, 0}, WHITE);
       // DrawTextEx(font, cframe.data(), {0,0}, (float)W/CELL_W_RESOLUTION*1.8, 0, WHITE);
       DrawFPS(10, 10);
     EndDrawing();
+    // getchar();
   }
-  
   return 0;
 }

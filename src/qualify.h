@@ -1,4 +1,8 @@
+#pragma once
+#include <Vector2.hpp>
 #include <cassert>
+#include <functional>
+#include <iostream>
 #include <raylib-cpp.hpp>
 #include <algorithm>
 #include <cmath>
@@ -8,65 +12,11 @@
 #include <array>
 #include <unordered_map>
 #include <utility>
-#include <iostream>
 
-struct SubImage{
-    Image& im;
-    raylib::Vector2 pos;
-    raylib::Vector2 size;
-
-    SubImage(Image& im)
-        :im{im}
-        ,pos{0,0}
-        ,size{static_cast<float>(im.width), static_cast<float>(im.height)}
-    {}
-    SubImage(Image& im, raylib::Vector2 pos, raylib::Vector2 size)
-        :im{im}
-        ,pos{pos}
-        ,size{size}
-    {}
-    Color GetColor(int x, int y){
-        return GetImageColor(im, pos.x+x, pos.y+y);
-    }
-};
-
-float radius(float k,size_t n,float b){
-    if(k>n-b)
-        return 1; // put on the boundary
-    else
-        return std::sqrtf((k-1.0f/2)/(n-(b+1)/2)); // apply square root
-}
-
-template<size_t N, float alpha=1.0f>
-std::array<raylib::Vector2, N> sunflower(float rad){
-    std::array<raylib::Vector2, N> ps{};
-    float b = std::round(alpha*std::sqrtf(static_cast<float>(N))); // number of boundary points
-    float phi = (std::sqrtf(5)+1)/2;                               // golden ratio
-    for(size_t k=0;k<N;++k){
-        float r = rad*radius(k,N,b);
-        float theta = 2*PI*k/std::pow(phi, 2);
-        ps[k] = Vector2{r*std::cos(theta), r*std::sin(theta)};
-    }
-    return ps;
-}
-
-float rgba_to_luminance(float r, float g, float b, float a){
-  return (0.2126f*r + 0.7152f*g + 0.0722f*b)*a/255/255;
-}
-float rgba_to_luminance(Color c){return rgba_to_luminance(c.r, c.g, c.b, c.a);}
-
-constexpr size_t CELL_HASH_W = 2, CELL_HASH_H = 3;
-typedef std::array<float,CELL_HASH_H*CELL_HASH_W> cell_hash_t;
-
-void enchance_contrast(cell_hash_t& pos, size_t exp){
-    float max_val = *std::max_element(pos.begin(), pos.end());
-    if((int)max_val == 0)
-        return;
-
-    std::transform(pos.begin(), pos.end(), pos.begin(), [=](float v){
-       return std::pow(v/max_val,exp)*max_val;
-    });
-}
+#include "cxmath.h"
+#include "subimage.h"
+#include "coloring.h"
+#include "cell_hash.h"
 
 template <std::size_t N, class F>
 constexpr auto array_from_fn(F&& f) {
@@ -77,88 +27,149 @@ constexpr auto array_from_fn(F&& f) {
     }(std::make_index_sequence<N>{});
 }
 
-template<typename T, size_t N>
-T pos_distance(const std::array<T, N>& a, const std::array<T, N>& b){
-    const T sum_of_squares = [&]<std::size_t... Is>(std::index_sequence<Is...>) {
-        return (std::pow(a[Is]-b[Is], 2)+...);
-    }(std::make_index_sequence<N>{});
-
-    return std::sqrt(sum_of_squares);
+constexpr float radius(float k,size_t n,float b){
+    if(k>n-b)
+        return 1; // put on the boundary
+    else
+        return csqrtf((k-1.0f/2)/(n-(b+1)/2)); // apply square root
 }
 
+template<size_t N, float alpha=1.0f>
+constexpr auto sunflower(){
+    constexpr float b = croundf(alpha*csqrtf(static_cast<float>(N))); // number of boundary points
+    constexpr float phi = (csqrtf(5)+1)/2;                               // golden ratio
+    return array_from_fn<N>([](size_t i){
+        size_t k = 1+i;
+        float r = radius(k,N,b);
+        float theta = 2*PI*k/cpowfu(phi, 2);
+        return raylib::Vector2{r*ccos(theta), r*csin(theta)};
+    });
+}
+
+
 template<size_t N>
-cell_hash_t im_qualify(SubImage im){
+constexpr std::array<raylib::Vector2, N> samples_pattern = (N<=4)
+    ? array_from_fn<N>([](size_t i){return raylib::Vector2{std::sin(i*2*PI/N)*4.0f/9, std::cos(i*2*PI/N)*4.0f/9};})
+    : sunflower<N>();
+
+
+struct QualifyOptions{
+  bool externalSampling{false};
+  bool boudaryChecks{false};
+  bool increaseContrast{false};
+  bool debugDraw{false};
+};
+
+template<size_t N>
+cell_hash_t im_qualify(const QualifyOptions OPTIONS, const SubImage im){
 
     constexpr float OFFSET = 0.15;
     const float RAD = 0.85*im.size.x/3;
 
-    std::array<raylib::Vector2, N> samples_pattern = (N<=4)
-        ? array_from_fn<N>([&](size_t i){return raylib::Vector2{std::sin(i*2*PI/N), std::cos(i*2*PI/N)}*RAD*4/9;})
-        : sunflower<N>(RAD);
 
+    // multiply pattern by radius
+    std::array<raylib::Vector2, N> samples{}; 
+    std::transform(samples_pattern<N>.begin(), samples_pattern<N>.end(), samples.begin(), std::bind(std::multiplies{}, std::placeholders::_1, RAD));
 
-    cell_hash_t pos{0};
+    cell_hash_t sampling_vec{0};
+    cell_hash_t external_sampling_vec{0};
+
 
     for(size_t i=0;i<CELL_HASH_W;++i){
-        float x = RAD + (im.size.x - 2*RAD) * i;
+        const float x = RAD + (im.size.x - 2*RAD) * i,
+                    x_ext = (i==0) ? -RAD : (i==CELL_HASH_W-1) ? im.size.x+RAD : im.size.x/(CELL_HASH_W-1);
         for(size_t j=0;j<CELL_HASH_H;++j){
-            float y = RAD + j*(float)(im.size.y-(2-OFFSET)*RAD)/2 - i*RAD*OFFSET;
-
+            const float y = RAD + j*(float)(im.size.y-(2-OFFSET)*RAD)/2 - i*RAD*OFFSET,
+                        y_ext = (j==0) ? -RAD : (j==CELL_HASH_H-1) ? im.size.y+RAD : im.size.y/(CELL_HASH_H-1);
+                            
             size_t sample_n = 0;
-            for(raylib::Vector2 sample : samples_pattern){
-                sample += {(float)x, (float)y};
-                sample = raylib::Vector2{std::floor(sample.x), std::floor(sample.y)};
-
-                if(0 > sample.x || sample.x >= im.size.x || 0 > sample.y || sample.y >= im.size.y)
+            for(const auto& sp : samples){                
+                raylib::Vector2 sample = sp + raylib::Vector2{x,y};
+                if(OPTIONS.boudaryChecks && (0 > sample.x || sample.x >= im.size.x || 0 > sample.y || sample.y >= im.size.y))
                     continue;
 
-                pos[i*CELL_HASH_H + j] += rgba_to_luminance(im.GetColor(sample.x, sample.y));
+                sampling_vec[i*CELL_HASH_H + j] += rgba_to_luminance(im.GetColor(sample.x, sample.y));
                 sample_n += 1;
-            }
-            if(sample_n > 0)
-                pos[i*CELL_HASH_H + j] /= sample_n;
 
-            #ifdef DEBUG
-                DrawCircleLines(x,y,RAD, PINK);
-                DrawCircle(x,y,RAD,{(uint8_t)(255*pos[i*CELL_HASH_H+j]), (uint8_t)(255*pos[i*CELL_HASH_H+j]), (uint8_t)(255*pos[i*CELL_HASH_H+j]), 255});
-                for(raylib::Vector2 sample : samples_pattern){
-                    sample += {x, y};
-                    if(0.0f > sample.x || sample.x >= im.size.x || 0.0f > sample.y || sample.y >= im.size.y)
-                        continue;
-                    DrawPixel(sample.x,sample.y, im.GetColor(sample.x, sample.y));
+                if(OPTIONS.externalSampling){
+                    // calculate positions of external sampling circles
+                    external_sampling_vec[i*CELL_HASH_H + j] += rgba_to_luminance(im.GetColor(x_ext + sp.x, y_ext + sp.y));
                 }
-            #endif
+            }
+            
+            if(sample_n > 0){
+                sampling_vec[i*CELL_HASH_H + j] /= sample_n;
+                external_sampling_vec[i*CELL_HASH_H + j] /= sample_n;
+            }
         }
     }        
-    return pos;
+
+    #ifdef DEBUG
+    if(sampling_vec[0] > 0 || sampling_vec[1] > 0 || sampling_vec[2] > 0 || sampling_vec[3] > 0 || sampling_vec[4] > 0 || sampling_vec[5] > 0){
+        for(size_t i=0;i<CELL_HASH_W;++i){
+            const float x = RAD + (im.size.x - 2*RAD) * i,
+                        x_ext = (i==0) ? -RAD : (i==CELL_HASH_W-1) ? im.size.x+RAD : im.size.x/(CELL_HASH_W-1);
+            for(size_t j=0;j<CELL_HASH_H;++j){
+                const float y = RAD + j*(float)(im.size.y-(2-OFFSET)*RAD)/2 - i*RAD*OFFSET,
+                            y_ext = (j==0) ? -RAD : (j==CELL_HASH_H-1) ? im.size.y+RAD : im.size.y/(CELL_HASH_H-1);
+                DrawRectangleLinesEx({im.pos.x,im.pos.y, im.size.x, im.size.y}, 1.f, BLUE);
+                DrawCircleLines(im.pos.x+x,im.pos.y+y,RAD, PINK);
+                DrawCircle(im.pos.x+x,im.pos.y+y,RAD,{(uint8_t)(255*sampling_vec[i*CELL_HASH_H+j]), (uint8_t)(255*sampling_vec[i*CELL_HASH_H+j]), (uint8_t)(255*sampling_vec[i*CELL_HASH_H+j]), 255});
+                for(raylib::Vector2 sample : samples){
+                    sample += {x, y};
+                    if(OPTIONS.boudaryChecks && (0 > sample.x || sample.x >= im.size.x || 0 > sample.y || sample.y >= im.size.y))
+                        continue;
+                    DrawPixel(im.pos.x+sample.x,im.pos.y+sample.y, im.GetColor(sample.x, sample.y));
+                }
+
+                if(OPTIONS.externalSampling){
+                    DrawCircleLines(im.pos.x+x_ext,im.pos.y+y_ext,RAD, PINK);
+                    DrawCircle(im.pos.x+x_ext,im.pos.y+y_ext,RAD,raylib::Vector4::One()*255*external_sampling_vec[i*CELL_HASH_H+j]);
+                }
+            }
+        }
+    }
+    #endif
+
+    if(OPTIONS.increaseContrast){
+        if(OPTIONS.externalSampling)
+            enchance_contrast_with_external(sampling_vec, external_sampling_vec, 4);
+        else
+            enchance_contrast(sampling_vec, 4);
+    }
+
+    return sampling_vec;
 }
 
-cell_hash_t char_qualify(char c){
+cell_hash_t char_qualify(char c, const Font& font){
     constexpr int PT = 10;
 
     #ifdef DEBUG
         BeginDrawing();
     #endif
         
-    Font font = LoadFont("FreeMono.otf");
     char str[2] = {c, 0};
 
 
     Image letter = ImageTextEx(font, str, font.baseSize*PT, 0, WHITE);
 
-    auto pos = im_qualify<500>(SubImage(letter));
+    QualifyOptions qualify_options {.boudaryChecks=true};
+    #ifdef DEBUG
+        qualify_options.debugDraw = true;
+        BeginDrawing();
+        // Texture2D tex = LoadTextureFromImage(letter);;
+        // DrawTexture(tex, 0,0,WHITE);
+        ClearBackground(DARKGRAY);
+    #endif 
 
-    enchance_contrast(pos, 2);
+    auto pos = im_qualify<500>(qualify_options, SubImage(letter));
 
     #ifdef DEBUG
         int h = letter.height, w = letter.width;
-        Texture2D tex = LoadTextureFromImage(letter);
-            ClearBackground(DARKGRAY);
-            DrawRectangleLines(0,0,w,h,BLUE);
             DrawText(TextFormat("h=%i,w=%i", h, w), 10, 10, 10, RED);
         EndDrawing();
 
-        printf("%c = {", c);
+        printf("'%c' = {", c);
         std::ranges::copy(pos, std::ostream_iterator<float>{std::cout, ", "});
         printf("}\n");
         // getchar();
@@ -166,6 +177,7 @@ cell_hash_t char_qualify(char c){
 
     return pos;
 }
+
 
 using a = std::hash<std::array<float, 2>>;
 struct CharacterMap{
@@ -181,6 +193,7 @@ struct CharacterMap{
             return h;
         }
     };
+
     
     static constexpr size_t START = 32,
                             END = 126,
@@ -188,12 +201,21 @@ struct CharacterMap{
     std::array<std::pair<cell_hash_t, char>, N> characters{};
     std::unordered_map<std::array<float,6>, char, ArrayHasher> cache{};
 
-    constexpr CharacterMap(){
+    constexpr CharacterMap(const Font& font){
+        cell_hash_t max_vec{0};
         for(size_t i=0;i<N;++i){
             char c = i+START;
-            auto vec = char_qualify(c);
-            characters[i] = {vec, c};
+            cell_hash_t vector = char_qualify(c, font);
+            characters[i] = {vector, c};
+            for(size_t j=0;j<vector.size();++j)
+                max_vec[j] = std::max(max_vec[j], vector[j]);
         }
+
+        // normalisation
+        std::replace(max_vec.begin(), max_vec.end(), 0, 1); // to no divide by 0
+        for(size_t i=0;i<N;++i)
+            for(auto&& [elem, max_elem] : std::views::zip(characters[i].first, max_vec))
+                elem /= max_elem;
     }
 
     char best_match(const cell_hash_t& pos){
@@ -203,7 +225,7 @@ struct CharacterMap{
         char best_char = ' ';
         float best_dist = std::numeric_limits<float>::infinity();
         for(auto&& [vec, c] : characters ){
-            float dist = pos_distance(vec, pos);
+            float dist = arr_distance<float, CELL_HASH_W*CELL_HASH_H>(vec, pos);
             if(best_dist < dist)
                 continue;
 
