@@ -48,8 +48,8 @@ constexpr auto sunflower(){
 
 
 template<size_t N>
-constexpr std::array<raylib::Vector2, N> samples_pattern = (N<=4)
-    ? array_from_fn<N>([](size_t i){return raylib::Vector2{std::sin(i*2*PI/N)*4.0f/9, std::cos(i*2*PI/N)*4.0f/9};})
+constinit std::array<raylib::Vector2, N> samples_pattern = (N<=4)
+    ? array_from_fn<N>([](size_t i){return raylib::Vector2{csin(i*2*PI/N)*4.0f/9, ccos(i*2*PI/N)*4.0f/9};})
     : sunflower<N>();
 
 
@@ -60,11 +60,11 @@ struct QualifyOptions{
   bool debugDraw{false};
 };
 
-template<size_t N>
-cell_hash_t im_qualify(const QualifyOptions OPTIONS, const SubImage im){
+template<size_t N, typename T>
+cell_hash_t im_qualify(const QualifyOptions OPTIONS, const SubImage<T> im){
 
     constexpr float OFFSET = 0.15;
-    const float RAD = 0.85*im.size.x/3;
+    const float RAD = 0.85*im.width/3;
 
 
     // multiply pattern by radius
@@ -76,19 +76,19 @@ cell_hash_t im_qualify(const QualifyOptions OPTIONS, const SubImage im){
 
 
     for(size_t i=0;i<CELL_HASH_W;++i){
-        const float x = RAD + (im.size.x - 2*RAD) * i,
-                    x_ext = (i==0) ? -RAD : (i==CELL_HASH_W-1) ? im.size.x+RAD : im.size.x/(CELL_HASH_W-1);
+        const int x = RAD + (im.width - 2*RAD) * i,
+                  x_ext = (i==0) ? -RAD : (i==CELL_HASH_W-1) ? im.width+RAD : im.width/(CELL_HASH_W-1);
         for(size_t j=0;j<CELL_HASH_H;++j){
-            const float y = RAD + j*(float)(im.size.y-(2-OFFSET)*RAD)/2 - i*RAD*OFFSET,
-                        y_ext = (j==0) ? -RAD : (j==CELL_HASH_H-1) ? im.size.y+RAD : im.size.y/(CELL_HASH_H-1);
+            const int y = RAD + j*(float)(im.height-(2-OFFSET)*RAD)/2 - i*RAD*OFFSET,
+                      y_ext = (j==0) ? -RAD : (j==CELL_HASH_H-1) ? im.height+RAD : im.height/(CELL_HASH_H-1);
                             
             size_t sample_n = 0;
             for(const auto& sp : samples){                
-                raylib::Vector2 sample = sp + raylib::Vector2{x,y};
-                if(OPTIONS.boudaryChecks && (0 > sample.x || sample.x >= im.size.x || 0 > sample.y || sample.y >= im.size.y))
+                int sample_x = sp.x + x, sample_y = sp.y + y;
+                if(OPTIONS.boudaryChecks && (0 > sample_x || sample_x >= im.width || 0 > sample_y || sample_y >= im.height))
                     continue;
 
-                sampling_vec[i*CELL_HASH_H + j] += rgba_to_luminance(im.GetColor(sample.x, sample.y));
+                sampling_vec[i*CELL_HASH_H + j] += rgba_to_luminance(im.GetColor(sample_x, sample_y));
                 sample_n += 1;
 
                 if(OPTIONS.externalSampling){
@@ -107,24 +107,24 @@ cell_hash_t im_qualify(const QualifyOptions OPTIONS, const SubImage im){
     #ifdef DEBUG
     if(sampling_vec[0] > 0 || sampling_vec[1] > 0 || sampling_vec[2] > 0 || sampling_vec[3] > 0 || sampling_vec[4] > 0 || sampling_vec[5] > 0){
         for(size_t i=0;i<CELL_HASH_W;++i){
-            const float x = RAD + (im.size.x - 2*RAD) * i,
-                        x_ext = (i==0) ? -RAD : (i==CELL_HASH_W-1) ? im.size.x+RAD : im.size.x/(CELL_HASH_W-1);
+            const float x = RAD + (im.width - 2*RAD) * i,
+                        x_ext = (i==0) ? -RAD : (i==CELL_HASH_W-1) ? im.width+RAD : im.width/(CELL_HASH_W-1);
             for(size_t j=0;j<CELL_HASH_H;++j){
-                const float y = RAD + j*(float)(im.size.y-(2-OFFSET)*RAD)/2 - i*RAD*OFFSET,
-                            y_ext = (j==0) ? -RAD : (j==CELL_HASH_H-1) ? im.size.y+RAD : im.size.y/(CELL_HASH_H-1);
-                DrawRectangleLinesEx({im.pos.x,im.pos.y, im.size.x, im.size.y}, 1.f, BLUE);
-                DrawCircleLines(im.pos.x+x,im.pos.y+y,RAD, PINK);
-                DrawCircle(im.pos.x+x,im.pos.y+y,RAD,{(uint8_t)(255*sampling_vec[i*CELL_HASH_H+j]), (uint8_t)(255*sampling_vec[i*CELL_HASH_H+j]), (uint8_t)(255*sampling_vec[i*CELL_HASH_H+j]), 255});
+                const float y = RAD + j*(float)(im.height-(2-OFFSET)*RAD)/2 - i*RAD*OFFSET,
+                            y_ext = (j==0) ? -RAD : (j==CELL_HASH_H-1) ? im.height+RAD : im.height/(CELL_HASH_H-1);
+                DrawRectangleLinesEx({static_cast<float>(im.pos_x),static_cast<float>(im.pos_y), static_cast<float>(im.width), static_cast<float>(im.height)}, 1.f, BLUE);
+                DrawCircleLines(im.pos_x+x,im.pos_y+y,RAD, PINK);
+                DrawCircle(im.pos_x+x,im.pos_y+y,RAD,{(uint8_t)(255*sampling_vec[i*CELL_HASH_H+j]), (uint8_t)(255*sampling_vec[i*CELL_HASH_H+j]), (uint8_t)(255*sampling_vec[i*CELL_HASH_H+j]), 255});
                 for(raylib::Vector2 sample : samples){
                     sample += {x, y};
-                    if(OPTIONS.boudaryChecks && (0 > sample.x || sample.x >= im.size.x || 0 > sample.y || sample.y >= im.size.y))
+                    if(OPTIONS.boudaryChecks && (0 > sample.x || sample.x >= im.width || 0 > sample.y || sample.y >= im.height))
                         continue;
-                    DrawPixel(im.pos.x+sample.x,im.pos.y+sample.y, im.GetColor(sample.x, sample.y));
+                    DrawPixel(im.pos_x+sample.x,im.pos_y+sample.y, im.GetColor(sample.x, sample.y));
                 }
 
                 if(OPTIONS.externalSampling){
-                    DrawCircleLines(im.pos.x+x_ext,im.pos.y+y_ext,RAD, PINK);
-                    DrawCircle(im.pos.x+x_ext,im.pos.y+y_ext,RAD,raylib::Vector4::One()*255*external_sampling_vec[i*CELL_HASH_H+j]);
+                    DrawCircleLines(im.pos_x+x_ext,im.pos_y+y_ext,RAD, PINK);
+                    DrawCircle(im.pos_x+x_ext,im.pos_y+y_ext,RAD,raylib::Vector4::One()*255*external_sampling_vec[i*CELL_HASH_H+j]);
                 }
             }
         }
@@ -141,7 +141,7 @@ cell_hash_t im_qualify(const QualifyOptions OPTIONS, const SubImage im){
     return sampling_vec;
 }
 
-cell_hash_t char_qualify(char c, const Font& font){
+cell_hash_t char_qualify(char c, const Font& font, bool invert=false){
     constexpr int PT = 10;
 
     #ifdef DEBUG
@@ -153,12 +153,17 @@ cell_hash_t char_qualify(char c, const Font& font){
 
     Image letter = ImageTextEx(font, str, font.baseSize*PT, 0, WHITE);
 
+    if(invert){
+        ImageAlphaClear(&letter, BLACK, 0.01);
+        ImageColorInvert(&letter);
+    }
+
     QualifyOptions qualify_options {.boudaryChecks=true};
     #ifdef DEBUG
         qualify_options.debugDraw = true;
         BeginDrawing();
-        // Texture2D tex = LoadTextureFromImage(letter);;
-        // DrawTexture(tex, 0,0,WHITE);
+        Texture2D tex = LoadTextureFromImage(letter);;
+        DrawTexture(tex, 0,0,WHITE);
         ClearBackground(DARKGRAY);
     #endif 
 
@@ -172,7 +177,6 @@ cell_hash_t char_qualify(char c, const Font& font){
         printf("'%c' = {", c);
         std::ranges::copy(pos, std::ostream_iterator<float>{std::cout, ", "});
         printf("}\n");
-        // getchar();
     #endif
 
     return pos;
@@ -201,11 +205,11 @@ struct CharacterMap{
     std::array<std::pair<cell_hash_t, char>, N> characters{};
     std::unordered_map<std::array<float,6>, char, ArrayHasher> cache{};
 
-    constexpr CharacterMap(const Font& font){
+    constexpr CharacterMap(const Font& font, bool inverse=false){
         cell_hash_t max_vec{0};
         for(size_t i=0;i<N;++i){
             char c = i+START;
-            cell_hash_t vector = char_qualify(c, font);
+            cell_hash_t vector = char_qualify(c, font, inverse);
             characters[i] = {vector, c};
             for(size_t j=0;j<vector.size();++j)
                 max_vec[j] = std::max(max_vec[j], vector[j]);

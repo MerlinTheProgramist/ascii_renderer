@@ -13,21 +13,21 @@ enum AsciiationMode{
   CHARACTER_SHAPE,
   CHARACTER_NEIGHBOR_SHAPE,
 };
-
+#define CARP \
+  ELEMENT(REQ, int, "ascification mode (0=grayscale, 1=shape, 2=surrounding shape)", mode) \
+  ELEMENT(OPT, char*, "path to a fontface (otherwise raylib's default)", fontname, "-f") \
+  ELEMENT(OPT, int, "horizontal character count", resolution, "-r") \
+  ELEMENT(OPT, bool, "enable ANSI color mode", color, "-c")
+#include "../include/carp/carp.h"
 constexpr float CELL_RATIO = 24.0f/14;
 
-int main(const int argc, const char* argv[]){
+int main(const int argc, char* const argv[]){
 
-  struct {
-    size_t resolution = 100;
-    bool color = false;
-    AsciiationMode mode = CHARACTER_NEIGHBOR_SHAPE;
-  } config;
-
-  if(argc > 1)
-    config.mode = (AsciiationMode)atoi(argv[1]);
-  if(argc > 2)
-    config.color = true;
+  struct carps_t config;
+  config.mode = AsciiationMode::CHARACTER_NEIGHBOR_SHAPE;
+  config.resolution = 100;
+  config.fontname = strdup("FreeMono.otf");
+  carp_parse(&config, argc, argv);
   
   constexpr int W=1920/2, H=1080;
 
@@ -35,12 +35,15 @@ int main(const int argc, const char* argv[]){
   const int CELL_H=CELL_W*CELL_RATIO;
   const int CELLS_H=H/CELL_H-2, CELLS_W=W/CELL_W-2;
 
-  const size_t CHAR_SIZE = (config.color) ? sizeof("\e[38;2;255;255;255m_")-1 : 1;
+  const size_t CHAR_SIZE = (config.color) ? sizeof("\033[38;2;255;255;255m_")-1 : 1;
   const size_t LINE_SIZE = CHAR_SIZE*CELLS_W+1;
   
+  #ifndef DEBUG
   SetTraceLogLevel(LOG_WARNING);
+  #endif
+
   // SetTargetFPS(10);
-  SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT | FLAG_WINDOW_TOPMOST);
+  SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT | FLAG_WINDOW_HIDDEN);
   InitWindow(W, H, "image2ascii");
   // SetWindowState(FLAG_WINDOW_HIDDEN);
   // SetWindowOpacity()
@@ -59,7 +62,7 @@ int main(const int argc, const char* argv[]){
   // Mesh cylinderMesh = GenMeshCylinder(.5f, 1.f, 20);
 
   RenderTexture2D rtex = LoadRenderTexture(W, H);
-  Font font = LoadFont("FreeMono.otf");
+  Font font = LoadFont(config.fontname);
 
   // initialize character map
   CharacterMap characterMap(font);
@@ -156,7 +159,7 @@ int main(const int argc, const char* argv[]){
           default:
             cell_hash_t hash = im_qualify<3>(
                                  qualify_options, 
-                                 SubImage(im, {static_cast<float>(x), static_cast<float>(y)}, {static_cast<float>(CELL_W), static_cast<float>(CELL_H)}));
+                                 SubImage(im, x, y, CELL_W, CELL_H));
             chr = characterMap.best_match(hash);
           }break;
         }
@@ -164,7 +167,7 @@ int main(const int argc, const char* argv[]){
         // output character
         if(config.color){
           Color cell_color = im.GetColor(x+CELL_W/2, y+CELL_H/2);
-          std::sprintf(&cframe[cy*LINE_SIZE + cx*CHAR_SIZE], "\e[38;2;%03i;%03i;%03im%c", cell_color.r, cell_color.g, cell_color.b, chr);
+          std::sprintf(&cframe[cy*LINE_SIZE + cx*CHAR_SIZE], "\033[38;2;%03i;%03i;%03im%c", cell_color.r, cell_color.g, cell_color.b, chr);
         }else{
           cframe[cy*(CELLS_W+1)+cx] = chr;
         }
@@ -180,7 +183,7 @@ int main(const int argc, const char* argv[]){
       }
     #endif
     // clear screen and print cframe buffer
-    printf("\e[2J\r");
+    printf("\033[2J\r");
     fwrite(cframe.data(), 1, cframe.size(), stdout);
     
       // DrawTextEx(font, cframe.data(), {0,0}, (float)W/CELL_W_RESOLUTION*1.8, 0, WHITE);

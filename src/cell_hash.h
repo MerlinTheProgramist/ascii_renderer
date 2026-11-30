@@ -8,7 +8,7 @@ typedef std::array<float,CELL_HASH_H*CELL_HASH_W> cell_hash_t;
 
 void enchance_contrast(cell_hash_t& pos, std::size_t exp){
     float max_val = *std::max_element(pos.begin(), pos.end());
-    if(max_val == 0.f)
+    if(std::fpclassify(max_val) == FP_ZERO)
         return;
 
     std::transform(pos.begin(), pos.end(), pos.begin(), [=](float v){
@@ -19,7 +19,7 @@ void enchance_contrast(cell_hash_t& pos, std::size_t exp){
 void enchance_contrast_with_external(cell_hash_t& vec, const cell_hash_t& external_vec, size_t exp){
     for(size_t i=0;i<vec.size();++i){
        float max_val = std::max(vec[i], external_vec[i]);
-       if(max_val == 0.f)
+        if(std::fpclassify(max_val) == FP_ZERO)
            continue;
        vec[i] = std::pow(vec[i]/max_val,exp)*max_val;
     }

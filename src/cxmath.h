@@ -1,4 +1,5 @@
 
+#include <cmath>
 #include <limits>
 #include <numbers>
 
@@ -19,7 +20,7 @@ constexpr float csin(float x){
   return sum;
 }
 
-static_assert(csin(0.0f) == 0.0f);
+static_assert(std::fpclassify(csin(0.0f)) == FP_ZERO);
 
 constexpr float ccos(float x){
   return csin(x + pi / 2.0f);
@@ -35,7 +36,7 @@ constexpr float cpowfu(float x, std::size_t e){
 constexpr float csqrtf(float x) {
     if(x < 0.f)
         throw "negative argument";
-    if(x == 0.f)
+    if(std::fpclassify(x) == FP_ZERO)
         return 0.f;
 
     float guess = x;
